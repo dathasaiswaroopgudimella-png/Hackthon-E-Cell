@@ -12,6 +12,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
     }
 
+    // Limit maximum file upload size to 10MB (prevent heap allocation exhaustion)
+    if (file.size > 10 * 1024 * 1024) {
+      return NextResponse.json({ error: 'File size exceeds maximum limit of 10MB' }, { status: 413 });
+    }
+
     const name = file.name;
     const extension = name.split('.').pop()?.toLowerCase();
     

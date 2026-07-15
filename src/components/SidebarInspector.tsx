@@ -15,6 +15,52 @@ import {
   CheckCircle2
 } from 'lucide-react';
 
+// Safe Markdown-like text tokenizer to prevent XSS without dangerouslySetInnerHTML
+function renderTextSegments(text: string) {
+  const parts = text.split(/\*\*(.*?)\*\*/g);
+  return parts.map((part, index) => {
+    if (index % 2 === 1) {
+      return <strong key={index} className="text-white font-semibold">{part}</strong>;
+    }
+    return part;
+  });
+}
+
+function renderSafeExplanation(text: string) {
+  if (!text) return null;
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-2 pr-1 select-text">
+      {lines.map((line, lineIdx) => {
+        if (line.startsWith('### ')) {
+          return (
+            <h4 key={lineIdx} className="text-white font-medium text-[13px] mt-4 mb-2">
+              {renderTextSegments(line.slice(4))}
+            </h4>
+          );
+        }
+        if (line.trim().startsWith('- ') || line.trim().startsWith('* ')) {
+          return (
+            <ul key={lineIdx} className="list-disc pl-4 my-1">
+              <li className="text-[12px] text-on-surface-variant/90">
+                {renderTextSegments(line.trim().slice(2))}
+              </li>
+            </ul>
+          );
+        }
+        if (line.trim() === '') {
+          return <div key={lineIdx} className="h-1" />;
+        }
+        return (
+          <p key={lineIdx} className="text-[12px] text-on-surface-variant/90 leading-relaxed mb-1.5">
+            {renderTextSegments(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function SidebarInspector() {
   const {
     profileId,
@@ -108,13 +154,9 @@ export default function SidebarInspector() {
                   <div className="h-4 bg-white/5 rounded animate-pulse w-5/6" />
                 </div>
               ) : (
-                <div className="font-body-md text-[12px] text-on-surface-variant/90 leading-relaxed space-y-2 pr-1 select-text">
+                <div className="font-body-md text-[12px] text-on-surface-variant/90 leading-relaxed pr-1">
                   {explanation ? (
-                    <div dangerouslySetInnerHTML={{ 
-                      __html: explanation
-                        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                        .replace(/### (.*?)\n/g, '<h4 class="text-white font-medium text-[13px] mt-3 mb-1">$1</h4>')
-                    }} />
+                    renderSafeExplanation(explanation)
                   ) : (
                     'Running reasoning algorithms...'
                   )}

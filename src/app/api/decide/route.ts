@@ -3,6 +3,66 @@ import { propagateImpact, evaluateRecovery, validateConstraints, cloneGraph } fr
 import { WORKFLOW_PROFILES } from '@/lib/reasoning/workflow-adapters';
 import { explainDecisionImpact } from '@/lib/ai/provider';
 import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod';
+
+// Zod schemas for input sanitation & validation
+const changeSchema = z.object({
+  type: z.enum(['DELAY_ACTIVITY', 'CAPACITY_REDUCTION', 'RESOURCE_UNAVAILABLE']),
+  targetId: z.string().min(1),
+  value: z.number()
+});
+
+const activitySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  duration: z.number(),
+  startOffset: z.number(),
+  dependencies: z.array(z.string()),
+  assignedResources: z.array(z.string()),
+  status: z.string(),
+  deadline: z.number().optional(),
+  metadata: z.record(z.string(), z.any()).optional()
+});
+
+const resourceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string(),
+  capacity: z.number(),
+  consumed: z.number(),
+  unit: z.string(),
+  metadata: z.record(z.string(), z.any()).optional()
+});
+
+const graphSchema = z.object({
+  activities: z.record(z.string(), activitySchema),
+  resources: z.record(z.string(), resourceSchema),
+  lineage: z.record(z.string(), z.any()).optional()
+});
+
+const decideBodySchema = z.object({
+  action: z.enum(['initialize', 'propagate', 'recovery', 'explain', 'save_report']),
+  profileId: z.string().optional(),
+  projectId: z.string().uuid().nullable().optional(),
+  graph: graphSchema.optional(),
+  change: changeSchema.optional(),
+  selectedCandidateId: z.string().optional(),
+  changeDescription: z.string().optional(),
+  scoreBefore: z.number().optional(),
+  scoreAfter: z.number().optional(),
+  violations: z.array(z.object({
+    name: z.string(),
+    message: z.string(),
+    severity: z.string()
+  })).optional(),
+  options: z.array(z.object({
+    name: z.string(),
+    description: z.string(),
+    score: z.number().optional()
+  })).optional(),
+  selectedOptionName: z.string().optional(),
+  report: z.any().optional()
+});
 
 // Graceful Supabase Client Initialization
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -13,12 +73,18 @@ const supabase = (supabaseUrl && supabaseAnonKey)
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { action } = body;
-
-    if (!action) {
-      return NextResponse.json({ error: 'Action parameter is required' }, { status: 400 });
+    const rawBody = await req.json();
+    const parsed = decideBodySchema.safeParse(rawBody);
+    
+    if (!parsed.success) {
+      return NextResponse.json({ 
+        error: 'Invalid input schema validation failed', 
+        details: parsed.error.format() 
+      }, { status: 400 });
     }
+
+    const body = parsed.data;
+    const { action } = body;
 
     switch (action) {
       case 'initialize': {
@@ -71,7 +137,7 @@ export async function POST(req: NextRequest) {
         }
 
         const constraints = profile?.constraints || [];
-        const result = propagateImpact(graph, change, constraints);
+        const result = propagateImpact(graph as any, change as any, constraints);
 
         // Optional db run insert
         if (supabase && body.projectId) {
@@ -104,8 +170,8 @@ export async function POST(req: NextRequest) {
         }
 
         const constraints = profile?.constraints || [];
-        const strategies = profile?.recoveryStrategies(graph, change.targetId) || [];
-        const rankedCandidates = evaluateRecovery(graph, change, strategies, constraints);
+        const strategies = profile?.recoveryStrategies(graph as any, change.targetId) || [];
+        const rankedCandidates = evaluateRecovery(graph as any, change as any, strategies, constraints);
 
         return NextResponse.json({
           candidates: rankedCandidates.map(c => ({

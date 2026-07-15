@@ -111,11 +111,12 @@ async function callNvidia(system: string, user: string, apiKey: string): Promise
  * Call Gemini API
  */
 async function callGemini(system: string, user: string, apiKey: string): Promise<string> {
-  const url = `${GEMINI_ENDPOINT_BASE}?key=${apiKey}`;
+  const url = GEMINI_ENDPOINT_BASE;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
     },
     body: JSON.stringify({
       contents: [
