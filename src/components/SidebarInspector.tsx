@@ -175,8 +175,8 @@ export default function SidebarInspector() {
                             {cand.name}
                           </h5>
                           {delta !== undefined && (
-                            <span className={`font-label-mono text-[9px] ${delta > 0 ? 'text-tertiary' : 'text-outline'}`}>
-                              {delta > 0 ? `-${delta} Score` : 'No Delta'}
+                            <span className={`font-label-mono text-[9px] ${delta > 0 ? 'text-tertiary' : delta < 0 ? 'text-red-400' : 'text-outline'}`}>
+                              {delta > 0 ? `-${delta} Score` : delta < 0 ? `+${Math.abs(delta)} Score` : 'No Delta'}
                             </span>
                           )}
                         </div>

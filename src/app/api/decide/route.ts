@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
             id: c.id,
             name: c.name,
             description: c.description,
-            score: c.recalculatedScore?.score,
+            recalculatedScore: c.recalculatedScore,
             rank: c.rank,
             traceability: c.traceability
           }))
