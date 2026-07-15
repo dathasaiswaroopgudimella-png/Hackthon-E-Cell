@@ -177,11 +177,17 @@ export function propagateImpact(
 ): { mutatedGraph: OperationalGraph; impactTree: ImpactTree; score: PropagationScore } {
   const mutated = cloneGraph(graph);
   
+  // Cache original start offsets before any mutations to prevent calculation drift
+  const originalStartOffsets: Record<string, number> = {};
+  for (const actId in graph.activities) {
+    originalStartOffsets[actId] = graph.activities[actId].startOffset;
+  }
+
   const impactNodes: Record<string, ImpactNode> = {};
   const impactEdges: ImpactEdge[] = [];
   
-  const queue: { id: string; delay: number; parentId?: string; reason?: string }[] = [];
-  const visited = new Set<string>();
+  // Queue stores traversal paths to execute robust, path-based cycle detection
+  const queue: { id: string; delay: number; parentId?: string; reason?: string; path: string[] }[] = [];
 
   // Apply the root operational change
   if (change.type === 'DELAY_ACTIVITY') {
@@ -189,14 +195,14 @@ export function propagateImpact(
     if (target) {
       target.startOffset += change.value;
       target.status = 'delayed';
-      queue.push({ id: target.id, delay: change.value });
+      queue.push({ id: target.id, delay: change.value, path: [] });
       
       impactNodes[target.id] = {
         id: target.id,
         name: target.name,
         type: 'activity',
         status: 'delayed',
-        originalStartOffset: target.startOffset - change.value,
+        originalStartOffset: originalStartOffsets[target.id],
         newStartOffset: target.startOffset,
         delayAmount: change.value,
         violations: [],
@@ -205,21 +211,19 @@ export function propagateImpact(
   } else if (change.type === 'CAPACITY_REDUCTION') {
     const resource = mutated.resources[change.targetId];
     if (resource) {
-      const oldCapacity = resource.capacity;
       resource.capacity = change.value;
       
       // Enqueue all activities currently consuming this resource
       for (const actId in mutated.activities) {
         const act = mutated.activities[actId];
         if (act.assignedResources.includes(resource.id)) {
-          // A capacity reduction might force activities to delay because they wait for the resource
-          // For simplicity, if capacity is 0, we delay pending activities by a default offset (e.g. 60 min)
           const capacityDeficit = resource.consumed - resource.capacity;
           if (capacityDeficit > 0) {
             queue.push({ 
               id: act.id, 
               delay: 30, // resource wait delay
-              reason: `Resource capacity constraint: ${resource.name}` 
+              reason: `Resource capacity constraint: ${resource.name}`,
+              path: []
             });
           }
         }
@@ -233,9 +237,35 @@ export function propagateImpact(
         violations: [],
       };
     }
+  } else if (change.type === 'RESOURCE_UNAVAILABLE') {
+    const resource = mutated.resources[change.targetId];
+    if (resource) {
+      resource.capacity = 0; // Set capacity to 0 as it is fully unavailable
+      
+      // Enqueue all activities currently consuming this resource
+      for (const actId in mutated.activities) {
+        const act = mutated.activities[actId];
+        if (act.assignedResources.includes(resource.id)) {
+          queue.push({ 
+            id: act.id, 
+            delay: 60, // standard wait delay for unavailable resource
+            reason: `Resource unavailable: ${resource.name}`,
+            path: []
+          });
+        }
+      }
+
+      impactNodes[resource.id] = {
+        id: resource.id,
+        name: resource.name,
+        type: 'resource',
+        status: 'unavailable',
+        violations: [],
+      };
+    }
   }
 
-  // BFS with cycle detection and depth termination
+  // BFS with path-based cycle detection and depth termination
   let depth = 0;
   const maxBfsDepth = 50;
 
@@ -245,9 +275,6 @@ export function propagateImpact(
 
     for (let i = 0; i < size; i++) {
       const current = queue.shift()!;
-      
-      if (visited.has(current.id)) continue;
-      visited.add(current.id);
 
       if (current.parentId) {
         impactEdges.push({
@@ -260,7 +287,6 @@ export function propagateImpact(
       // Propagate delay to downstream activities (dependent on the current activity)
       const currentActivity = mutated.activities[current.id];
       if (currentActivity && current.delay > 0) {
-        // Adjust startOffset of downstream nodes
         const currentEndTime = currentActivity.startOffset + currentActivity.duration;
 
         for (const nextActId in mutated.activities) {
@@ -278,14 +304,21 @@ export function propagateImpact(
                   name: nextAct.name,
                   type: 'activity',
                   status: 'delayed',
-                  originalStartOffset: nextAct.startOffset - neededDelay,
+                  originalStartOffset: originalStartOffsets[nextAct.id],
                   newStartOffset: nextAct.startOffset,
-                  delayAmount: neededDelay,
+                  delayAmount: nextAct.startOffset - originalStartOffsets[nextAct.id],
                   violations: [],
                 };
               } else {
                 impactNodes[nextAct.id].newStartOffset = nextAct.startOffset;
-                impactNodes[nextAct.id].delayAmount = (impactNodes[nextAct.id].delayAmount || 0) + neededDelay;
+                impactNodes[nextAct.id].delayAmount = nextAct.startOffset - originalStartOffsets[nextAct.id];
+              }
+
+              // Path cycle check: ensure the child node is not already in the path branch
+              const nextPath = [...current.path, current.id];
+              if (nextPath.includes(nextAct.id)) {
+                console.warn(`Circular dependency detected: ${nextPath.join(' -> ')} -> ${nextAct.id}`);
+                continue;
               }
 
               queue.push({
@@ -293,6 +326,7 @@ export function propagateImpact(
                 delay: neededDelay,
                 parentId: current.id,
                 reason: `Dependency finish delay: ${currentActivity.name}`,
+                path: nextPath,
               });
             }
           }
@@ -302,8 +336,6 @@ export function propagateImpact(
   }
 
   // Re-calculate resource usage based on the updated schedule
-  // (In a real scheduler, resource overlaps are computed over time. 
-  // Let's implement a simple overlapping time calculation to check capacity violations)
   recalculateResourceConsumption(mutated);
 
   // Validate constraints on the final propagated state
@@ -315,7 +347,6 @@ export function propagateImpact(
     if (node) {
       node.violations.push(violation);
     } else {
-      // Create a node if it wasn't affected directly by BFS but has a violation now
       const isAct = !!mutated.activities[violation.affectedEntityId];
       const isRes = !!mutated.resources[violation.affectedEntityId];
       if (isAct || isRes) {
