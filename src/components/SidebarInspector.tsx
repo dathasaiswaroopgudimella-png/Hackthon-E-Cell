@@ -76,14 +76,15 @@ export default function SidebarInspector() {
     resetWorkspace,
     isExplaining,
     isProcessing,
-    graph
+    graph,
+    impactTree
   } = useWorkspaceStore();
 
   const [decisionNotes, setDecisionNotes] = useState('Approved optimal substitution. Scheduled staff reassigned.');
   const [showApprovalSuccess, setShowApprovalSuccess] = useState(false);
 
-  // Compile active constraint violations
-  const activeViolations = Object.values(useWorkspaceStore.getState().impactTree?.nodes || {})
+  // Compile active constraint violations reactively from store subscription
+  const activeViolations = Object.values(impactTree?.nodes || {})
     .flatMap(n => n.violations);
 
   const selectedCandidate = candidates.find(c => c.id === selectedCandidateId);

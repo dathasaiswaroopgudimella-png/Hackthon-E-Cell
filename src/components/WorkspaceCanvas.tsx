@@ -384,7 +384,7 @@ export default function WorkspaceCanvas() {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
-        fitView
+        onInit={(instance) => instance.fitView({ padding: 0.2 })}
         className="w-full h-full"
         minZoom={0.2}
         maxZoom={1.5}
