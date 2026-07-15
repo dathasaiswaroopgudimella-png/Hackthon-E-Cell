@@ -6,6 +6,7 @@ import {
   PropagationScore, 
   RecoveryCandidate 
 } from '@/lib/reasoning/engine';
+import { WorkflowProfile } from '@/lib/reasoning/workflow-adapters';
 
 export interface DecisionReportData {
   change: OperationalChange;
@@ -40,7 +41,7 @@ interface WorkspaceState {
   providerUsed: string | null;
   report: DecisionReportData | null;
   lineage: Record<string, any>;
-  demoChange: any | null;
+  demoChange: WorkflowProfile['demoChange'] | null;
   
   // UI Telemetry
   isProcessing: boolean;
@@ -278,7 +279,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       recoveryOptions: candidates.map(c => ({ name: c.name, description: c.description, score: c.recalculatedScore?.score })),
       selectedOptionId: selectedCandidateId,
       tradeOffs: explanation || 'Recovery strategy approved.',
-      confidence: 0.95, // Deterministic score delta confidence
+      confidence: score.score > (candidate.recalculatedScore?.score || 0)
+        ? Math.round((Math.min(1.0, 0.8 + (score.score - (candidate.recalculatedScore?.score || 0)) / 100)) * 100) / 100
+        : 0.5, // Dynamically evaluate confidence based on mitigation performance
       finalDecision: decisionNotes || 'Approved selected recovery candidate.',
       timestamp: new Date().toISOString()
     };
@@ -331,11 +334,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           report: null
         });
       } else {
-        alert(data.error || 'Ingestion failed');
+        throw new Error(data.error || 'Ingestion failed');
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      alert('Error uploading file');
+      throw new Error(e.message || 'Error uploading file');
     } finally {
       set({ isProcessing: false });
     }
